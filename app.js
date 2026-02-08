@@ -1,5 +1,5 @@
-/* Sombras — MVP (1 dispositivo, sin pistas en pantalla, sin sospechas)
-   - 1 Sombra recibe palabra distorsionada
+/* Sombras — MVP (1 dispositivo, pistas en persona)
+   - 1 o 2 Sombras reciben palabra distorsionada
    - Rondas = ciclos de discusión con timer
    - Votación por turnos, al terminar aparece "Confirmar votos"
 */
@@ -23,7 +23,7 @@ const state = {
   // config
   roundCount: 3,
   discussionSeconds: 180,
-  mode: "classic",          // lo dejamos por menú (no afecta ya)
+  impostorCount: 1,
   hintEnabled: true,
 
   // setup names
@@ -33,7 +33,7 @@ const state = {
   // deck + chosen
   deck: [],
   chosenPair: null,
-  shadowId: null,
+  shadowIds: [],
 
   // flow
   phase: "setup",
@@ -81,8 +81,9 @@ function init() {
 
   // menu UI
   $("#btnStart").addEventListener("click", startGame);
-  $("#rowMode").addEventListener("click", toggleMode);
   $("#rowPlayers").addEventListener("click", openPlayers);
+  $("#btnImpMinus").addEventListener("click", () => changeImpostors(-1));
+  $("#btnImpPlus").addEventListener("click", () => changeImpostors(+1));
   $("#rowDuration").addEventListener("click", editDuration);
   $("#rowRounds").addEventListener("click", editRounds);
   $("#hintToggle").addEventListener("change", (e) => state.hintEnabled = !!e.target.checked);
@@ -100,7 +101,7 @@ function init() {
   $("#btnPCountPlus").addEventListener("click", () => changeCount(+1));
 
   // reveal
-  $("#revealMask").addEventListener("click", () => $("#revealMask").classList.add("hidden"));
+  setupRevealSwipe();
   $("#btnConfirmSeen").addEventListener("click", nextReveal);
 
   // discussion
@@ -125,8 +126,12 @@ function refreshMenuLabels() {
   $("#playerCount").value = String(state.setupNames.length);
   $("#playersLabel").textContent = String(state.setupNames.length);
 
-  $("#mode").value = state.mode;
-  $("#modeLabel").textContent = (state.mode === "classic") ? "Clásico" : "Sin sospecha";
+  $("#modeLabel").textContent = "Clásico";
+
+  $("#impostorCount").value = String(state.impostorCount);
+  $("#impostorsLabel").textContent = String(state.impostorCount);
+  $("#btnImpMinus").disabled = state.impostorCount <= 1;
+  $("#btnImpPlus").disabled = state.impostorCount >= 2;
 
   $("#discussionSeconds").value = String(state.discussionSeconds);
   const mins = Math.max(1, Math.round(state.discussionSeconds / 60));
@@ -138,8 +143,8 @@ function refreshMenuLabels() {
   $("#hintToggle").checked = state.hintEnabled;
 }
 
-function toggleMode() {
-  state.mode = (state.mode === "classic") ? "no-suspect" : "classic";
+function changeImpostors(delta) {
+  state.impostorCount = clamp(state.impostorCount + delta, 1, 2);
   refreshMenuLabels();
 }
 
@@ -219,14 +224,19 @@ function startGame() {
 
   const names = getSetupNames(n);
 
+  state.impostorCount = clamp(parseInt($("#impostorCount").value || String(state.impostorCount), 10), 1, 2);
+
   state.chosenPair = state.deck[Math.floor(Math.random() * state.deck.length)];
-  state.shadowId = Math.floor(Math.random() * n);
+
+  const shuffledIds = Array.from({ length: n }, (_, id) => id).sort(() => Math.random() - 0.5);
+  state.shadowIds = shuffledIds.slice(0, Math.min(state.impostorCount, n - 1));
+  const shadowSet = new Set(state.shadowIds);
 
   state.players = Array.from({ length: n }, (_, id) => ({
     id,
     name: names[id],
-    role: id === state.shadowId ? "Sombra" : "Luz",
-    word: id === state.shadowId ? state.chosenPair.distorted : state.chosenPair.correct,
+    role: shadowSet.has(id) ? "Sombra" : "Luz",
+    word: shadowSet.has(id) ? state.chosenPair.distorted : state.chosenPair.correct,
   }));
 
   state.revealIndex = 0;
@@ -243,7 +253,7 @@ function renderReveal() {
   const p = state.players[state.revealIndex];
   $("#revealPrompt").textContent = `Turno de: ${p.name}. Pasa el dispositivo.`;
 
-  $("#revealMask").classList.remove("hidden");
+  resetRevealMask();
   $("#playerWord").textContent = p.word;
   $("#playerRole").textContent = (p.role === "Sombra")
     ? "Rol: SOMBRA (tu realidad está distorsionada)"
@@ -260,7 +270,7 @@ function renderReveal() {
 }
 
 function nextReveal() {
-  $("#revealMask").classList.remove("hidden");
+  resetRevealMask();
 
   state.revealIndex++;
   if (state.revealIndex >= state.players.length) {
@@ -372,24 +382,25 @@ function showResults() {
   const topCount = sorted[0]?.[1] ?? 0;
   const tied = sorted.filter(([_, c]) => c === topCount).map(([id]) => id);
 
-  const shadowId = state.shadowId;
-  const shadow = state.players.find(p => p.id === shadowId);
+  const shadowIds = state.shadowIds || [];
+  const shadowSet = new Set(shadowIds);
 
   let winner = "Sombra";
   let detail = "";
 
   if (tied.length > 1) {
     winner = "Sombra";
-    detail = `Hubo empate en el primer lugar. La Sombra se salvó.`;
+    detail = "Hubo empate en el primer lugar. Las Sombras se salvaron.";
   } else {
     const topId = tied[0];
-    if (topId === shadowId) {
+    if (shadowSet.has(topId)) {
+      const topP = state.players.find(p => p.id === topId);
       winner = "Grupo";
-      detail = `Identificaron correctamente a ${shadow.name} como la Sombra.`;
+      detail = `Identificaron correctamente a ${topP?.name || "una Sombra"} como impostor.`;
     } else {
       const topP = state.players.find(p => p.id === topId);
       winner = "Sombra";
-      detail = `Votaron principalmente por ${topP?.name || "otro jugador"}, así que la Sombra pasó desapercibida.`;
+      detail = `Votaron principalmente por ${topP?.name || "otro jugador"}, así que las Sombras pasaron desapercibidas.`;
     }
   }
 
@@ -400,19 +411,69 @@ function showResults() {
   vr.innerHTML = "";
   for (const [id, c] of sorted) {
     const p = state.players.find(x => x.id === id);
-    const meta = (id === shadowId) ? "SOMBRA" : "Luz";
+    const meta = shadowSet.has(id) ? "SOMBRA" : "Luz";
     vr.appendChild(makeItem(p.name, `Votos: ${c}`, meta));
   }
 
   const ra = $("#revealAll");
   ra.innerHTML = "";
   for (const p of state.players) {
-    const role = (p.id === shadowId) ? "SOMBRA" : "Luz";
+    const role = shadowSet.has(p.id) ? "SOMBRA" : "Luz";
     ra.appendChild(makeItem(p.name, `Palabra: ${p.word}`, role));
   }
 }
 
+
+function setupRevealSwipe() {
+  const mask = $("#revealMask");
+  let startY = null;
+
+  const onStart = (y) => {
+    startY = y;
+    mask.classList.remove("animateReveal");
+  };
+
+  const onMove = (y) => {
+    if (startY === null) return;
+    const delta = Math.max(0, startY - y);
+    const progress = Math.min(1, delta / 140);
+    mask.style.setProperty("--reveal-progress", progress.toFixed(3));
+  };
+
+  const onEnd = () => {
+    const progress = parseFloat(mask.style.getPropertyValue("--reveal-progress") || "0");
+    if (progress >= 0.55) {
+      mask.classList.add("animateReveal");
+      mask.classList.add("hidden");
+    } else {
+      mask.classList.add("animateReveal");
+      mask.style.setProperty("--reveal-progress", "0");
+    }
+    startY = null;
+  };
+
+  mask.addEventListener("touchstart", (e) => onStart(e.touches[0].clientY), { passive: true });
+  mask.addEventListener("touchmove", (e) => onMove(e.touches[0].clientY), { passive: true });
+  mask.addEventListener("touchend", onEnd);
+
+  mask.addEventListener("pointerdown", (e) => onStart(e.clientY));
+  mask.addEventListener("pointermove", (e) => {
+    if (e.buttons === 0 && startY === null) return;
+    onMove(e.clientY);
+  });
+  mask.addEventListener("pointerup", onEnd);
+  mask.addEventListener("pointercancel", onEnd);
+}
+
+function resetRevealMask() {
+  const mask = $("#revealMask");
+  mask.classList.remove("hidden");
+  mask.classList.remove("animateReveal");
+  mask.style.setProperty("--reveal-progress", "0");
+}
+
 /* ========= TIMER ========= */
+
 
 function startTimer(seconds) {
   stopTimer();
