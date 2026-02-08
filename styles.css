@@ -149,11 +149,18 @@ input, select{
 .small{font-size:12px}
 
 .revealMask{
+  --reveal-progress: 0;
   position:absolute; inset:0;
   display:grid; place-items:center;
   background: radial-gradient(600px 260px at 50% 30%, rgba(154,167,255,.16), rgba(0,0,0,.70));
   backdrop-filter: blur(6px);
-  cursor:pointer;
+  cursor:grab;
+  touch-action:none;
+  transform: translateY(calc(var(--reveal-progress) * -100%));
+  opacity: calc(1 - var(--reveal-progress));
+}
+.revealMask.animateReveal{
+  transition: transform .3s ease, opacity .3s ease;
 }
 .maskText{
   padding:10px 14px;
@@ -161,6 +168,8 @@ input, select{
   border:1px solid rgba(255,255,255,.14);
   background: rgba(0,0,0,.25);
   color:#e9ecf1;
+  transform: translateY(calc(var(--reveal-progress) * 24px));
+  opacity: calc(1 - (var(--reveal-progress) * .85));
 }
 
 .timer{display:flex; gap:10px; align-items:center}
